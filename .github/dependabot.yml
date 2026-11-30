@@ -4,10 +4,17 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      python-deps:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
