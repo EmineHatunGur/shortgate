@@ -26,3 +26,18 @@ def test_click_counter_increments(client):
 
 def test_unknown_code_returns_404(client):
     assert client.get("/notfound").status_code == 404
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "bad_url",
+    ["javascript:alert(1)", "ftp://example.com/file", "data:text/html,hi"],
+)
+def test_redirect_rejects_disallowed_scheme_stored_directly(client, bad_url):
+    link = Link.objects.create(original_url=bad_url, code="badcode1")
+
+    response = client.get(f"/{link.code}")
+
+    assert response.status_code == 404
+    link.refresh_from_db()
+    assert link.click_count == 0
