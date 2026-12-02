@@ -1,0 +1,23 @@
+rules:
+  - id: shortgate-unvalidated-redirect
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Sabit olmayan bir hedefe yönlendirme yapılmadan önce hedef
+      is_allowed_url ile kontrol edilmeli (pratikte: shortener.utils.safe_redirect
+      kullan). Açık redirect ve javascript: şemasına karşı ikinci savunma hattı.
+    metadata:
+      category: security
+      cwe: "CWE-601: URL Redirection to Untrusted Site ('Open Redirect')"
+    patterns:
+      - pattern-either:
+          - pattern: django.http.HttpResponseRedirect($URL, ...)
+          - pattern: django.http.HttpResponsePermanentRedirect($URL, ...)
+          - pattern: django.shortcuts.redirect($URL, ...)
+      - pattern-not: django.http.HttpResponseRedirect("...", ...)
+      - pattern-not: django.http.HttpResponsePermanentRedirect("...", ...)
+      - pattern-not: django.shortcuts.redirect("...", ...)
+      - pattern-not-inside: |
+          if not is_allowed_url($URL):
+              raise $EXC(...)
+          ...
