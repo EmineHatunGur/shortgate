@@ -32,6 +32,33 @@ DEBUG = os.environ.get("DJANGO_DEBUG", "false").lower() == "true"
 ALLOWED_HOSTS = [
     h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()
 ]
+
+
+def env_bool(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes"}
+
+
+# Varsayılan güvenli: üretimde HTTPS ayarları açık. Lokal, test ve smoke test
+# ortamında DJANGO_SECURE_HTTPS=false ile bilinçli olarak kapatılır.
+SECURE_HTTPS = env_bool("DJANGO_SECURE_HTTPS", True)
+
+if SECURE_HTTPS:
+    SECURE_SSL_REDIRECT = True  # W008
+    SESSION_COOKIE_SECURE = True  # W012
+    CSRF_COOKIE_SECURE = True  # W016
+    # HSTS kalıcıdır: kısa başla, HTTPS sorunsuz oldukça artır.
+    SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "3600"))  # W004
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+
+# TLS'i önümüzdeki bir proxy sonlandırıyorsa (Fly.io, Render, nginx) açılır.
+# Sadece başlığı proxy kendisi koyuyorsa güvenli; yoksa istemci sahteleyebilir.
+if env_bool("DJANGO_TRUST_X_FORWARDED_PROTO", False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# HSTS preload: tarayıcıların yerleşik listesine girmek, geri alması aylar sürer.
+# Bu proje için bilinçli olarak kapalı.
+SILENCED_SYSTEM_CHECKS = ["security.W021"]
+
 # Application definition
 
 INSTALLED_APPS = [

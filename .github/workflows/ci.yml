@@ -77,7 +77,7 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    needs: [ lint, test, secrets-scan, dependency-audit ]
+    needs: [ lint, test, secrets-scan, dependency-audit, semgrep ]
     permissions:
       contents: read
     steps:
@@ -105,6 +105,7 @@ jobs:
             -e DJANGO_SECRET_KEY=ci-only-not-a-real-secret \
             -e DJANGO_DEBUG=false \
             -e DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,web \
+            -e DJANGO_SECURE_HTTPS=false \
             -e POSTGRES_DB=shortgate -e POSTGRES_USER=shortgate \
             -e POSTGRES_PASSWORD=ci-only-password \
             -e POSTGRES_HOST=db -e POSTGRES_PORT=5432 \
@@ -115,21 +116,19 @@ jobs:
           done
           echo "health check failed"
           exit 1
-
       - name: DAST baseline scan (ZAP)
-        continue-on-error: true
         run: |
           mkdir -p zap && chmod 777 zap
+          cp .zap/rules.tsv zap/rules.tsv
           docker run --rm --network smoke -v "$PWD/zap:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy@sha256:BURAYA_DIGEST \
-            zap-baseline.py -t http://web:8000/health -r zap-report.html -J zap-report.json -I
+            ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t http://web:8000/health -c rules.tsv -r zap-report.html -J zap-report.json
       - name: Upload ZAP report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: zap-report
           path: zap/
-
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -140,7 +139,10 @@ jobs:
           exit-code: "1"
       - name: Show container logs on failure
         if: failure()
-        run: docker logs web
+        run: |
+          docker ps -a
+          docker logs web || echo "web container was never created"
+          docker logs db || echo "db container was never created"
 
   publish:
     runs-on: ubuntu-latest
@@ -193,6 +195,7 @@ jobs:
       DJANGO_SECRET_KEY: ci-only-not-a-real-secret
       DJANGO_DEBUG: "false"
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      DJANGO_SECURE_HTTPS: "false"
       POSTGRES_DB: shortgate
       POSTGRES_USER: shortgate
       POSTGRES_PASSWORD: ci-only-password
@@ -217,6 +220,13 @@ jobs:
       - run: python manage.py check
       - run: python manage.py makemigrations --check --dry-run
       - run: python -m pytest -v
+      - name: Django deploy checklist
+        env:
+          DJANGO_SECURE_HTTPS: "true"
+          DJANGO_DEBUG: "false"
+        run: |
+          DJANGO_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')" \
+            python manage.py check --deploy --fail-level WARNING
 
   semgrep:
     runs-on: ubuntu-latest
