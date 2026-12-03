@@ -29,4 +29,4 @@ media/
 .idea/
 .DS_Store
 main.py
-.venv-semgrep/
+.venv-semgrep/zap/
