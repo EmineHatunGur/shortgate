@@ -2,6 +2,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
+from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -35,6 +36,7 @@ def shorten(request):
     )
 
 
+@never_cache
 def redirect_view(request, code: str):
     link = get_object_or_404(Link, code=code)
     response = safe_redirect(link.original_url)

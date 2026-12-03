@@ -104,7 +104,7 @@ jobs:
           docker run -d --name web --network smoke -p 8000:8000 \
             -e DJANGO_SECRET_KEY=ci-only-not-a-real-secret \
             -e DJANGO_DEBUG=false \
-            -e DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 \
+            -e DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,web \ 
             -e POSTGRES_DB=shortgate -e POSTGRES_USER=shortgate \
             -e POSTGRES_PASSWORD=ci-only-password \
             -e POSTGRES_HOST=db -e POSTGRES_PORT=5432 \
@@ -115,6 +115,21 @@ jobs:
           done
           echo "health check failed"
           exit 1
+
+      - name: DAST baseline scan (ZAP)
+        continue-on-error: true
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm --network smoke -v "$PWD/zap:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy@sha256:BURAYA_DIGEST \
+            zap-baseline.py -t http://web:8000/health -r zap-report.html -J zap-report.json -I
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zap-report
+          path: zap/
+
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
