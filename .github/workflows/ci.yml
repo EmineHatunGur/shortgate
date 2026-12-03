@@ -104,7 +104,7 @@ jobs:
           docker run -d --name web --network smoke -p 8000:8000 \
             -e DJANGO_SECRET_KEY=ci-only-not-a-real-secret \
             -e DJANGO_DEBUG=false \
-            -e DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,web \ 
+            -e DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,web \
             -e POSTGRES_DB=shortgate -e POSTGRES_USER=shortgate \
             -e POSTGRES_PASSWORD=ci-only-password \
             -e POSTGRES_HOST=db -e POSTGRES_PORT=5432 \
