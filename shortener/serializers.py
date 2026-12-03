@@ -1,14 +1,12 @@
-from urllib.parse import urlparse
-
 from rest_framework import serializers
 
-ALLOWED_SCHEMES = {"http", "https"}
+from .utils import is_allowed_url
 
 
 class ShortenSerializer(serializers.Serializer):
     url = serializers.URLField(max_length=2048)
 
     def validate_url(self, value: str) -> str:
-        if urlparse(value).scheme not in ALLOWED_SCHEMES:
+        if not is_allowed_url(value):
             raise serializers.ValidationError("Only http and https URLs are allowed.")
         return value

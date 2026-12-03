@@ -1,6 +1,6 @@
 from django.db import IntegrityError, transaction
 from django.db.models import F
-from django.http import HttpResponseRedirect, JsonResponse
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view
@@ -8,7 +8,7 @@ from rest_framework.response import Response
 
 from .models import Link
 from .serializers import ShortenSerializer
-from .utils import generate_code
+from .utils import generate_code, safe_redirect
 
 MAX_CODE_ATTEMPTS = 5
 
@@ -37,8 +37,9 @@ def shorten(request):
 
 def redirect_view(request, code: str):
     link = get_object_or_404(Link, code=code)
+    response = safe_redirect(link.original_url)
     Link.objects.filter(pk=link.pk).update(click_count=F("click_count") + 1)
-    return HttpResponseRedirect(link.original_url)
+    return response
 
 
 def health(request):
