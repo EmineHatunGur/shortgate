@@ -1,0 +1,8 @@
+# Lokal kind denemesi: imaj `kind load docker-image shortgate:local` ile yüklenir.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+images:
+  - name: shortgate
+    newTag: local
