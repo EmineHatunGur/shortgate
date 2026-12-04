@@ -83,11 +83,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Daily key for OS security updates
+        id: apt
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           tags: shortgate:ci
+          build-args: APT_REFRESH=${{ steps.apt.outputs.date }}
           no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -167,12 +171,16 @@ jobs:
           tags: |
             type=sha,format=long
             type=raw,value=latest
+      - name: Daily key for OS security updates
+        id: apt
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: APT_REFRESH=${{ steps.apt.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
