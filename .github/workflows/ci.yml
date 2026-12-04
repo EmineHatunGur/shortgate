@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
+    inputs:
+      simulate_bad_release:
+        description: "Deploy a deliberately broken config to demo automatic rollback"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -162,6 +167,7 @@ jobs:
           docker logs web || echo "web container was never created"
           docker logs db || echo "db container was never created"
 
+
   publish:
     runs-on: ubuntu-latest
     needs: [ build ]
@@ -169,6 +175,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,7 +197,8 @@ jobs:
       - name: Daily key for OS security updates
         id: apt
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -198,6 +207,147 @@ jobs:
           build-args: APT_REFRESH=${{ steps.apt.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: [ publish ]
+    # push: publish başarılı olmalı. workflow_dispatch: publish atlanır (skipped),
+    # o yüzden !cancelled() ile koşul elle yazılıyor; mevcut sha- imajı deploy edilir.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.publish.result == 'success') ||
+       github.event_name == 'workflow_dispatch')
+    timeout-minutes: 20
+    environment: kind-ephemeral
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve release images
+        id: images
+        env:
+          PUBLISHED_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          resolve() {
+            docker buildx imagetools inspect --format '{{json .Manifest}}' "$1" | jq -r .digest
+          }
+          new_digest="${PUBLISHED_DIGEST:-$(resolve "${image}:sha-${GITHUB_SHA}")}"
+          if [[ ! "$new_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No valid digest for this commit: '${new_digest}'"
+            exit 1
+          fi
+          echo "new_ref=${image}@${new_digest}" >> "$GITHUB_OUTPUT"
+          prev_sha="$(git rev-parse HEAD^ 2>/dev/null || true)"
+          prev_digest=""
+          if [ -n "$prev_sha" ]; then
+            prev_digest="$(resolve "${image}:sha-${prev_sha}" 2>/dev/null || true)"
+          fi
+          if [[ "$prev_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "prev_ref=${image}@${prev_digest}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No image for previous commit ${prev_sha:-none}; fresh install, no rollback target"
+            echo "prev_ref=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create kind cluster
+        run: |
+          kind version
+          kubectl version --client
+          kind create cluster --name shortgate --wait 120s
+          kubectl get nodes -o wide
+      - name: Create cluster secrets (CI-only values)
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for _ in $(seq 1 30); do
+            kubectl get serviceaccount default >/dev/null 2>&1 && break
+            sleep 1
+          done
+          kubectl create secret docker-registry ghcr \
+            --docker-server=ghcr.io \
+            --docker-username="$GHCR_USER" \
+            --docker-password="$GHCR_TOKEN"
+          kubectl patch serviceaccount default \
+            -p '{"imagePullSecrets": [{"name": "ghcr"}]}'
+          db_password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          secret_key="$(python3 -c 'import secrets; print(secrets.token_urlsafe(64))')"
+          echo "::add-mask::${db_password}"
+          echo "::add-mask::${secret_key}"
+          kubectl create secret generic shortgate-db \
+            --from-literal=POSTGRES_DB=shortgate \
+            --from-literal=POSTGRES_USER=shortgate \
+            --from-literal=POSTGRES_PASSWORD="$db_password"
+          kubectl create secret generic shortgate-app \
+            --from-literal=DJANGO_SECRET_KEY="$secret_key" \
+            --from-literal=DJANGO_DEBUG=false \
+            --from-literal=DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,shortgate \
+            --from-literal=DJANGO_SECURE_HTTPS=false \
+            --from-literal=POSTGRES_DB=shortgate \
+            --from-literal=POSTGRES_USER=shortgate \
+            --from-literal=POSTGRES_PASSWORD="$db_password" \
+            --from-literal=POSTGRES_HOST=postgres \
+            --from-literal=POSTGRES_PORT=5432
+      - name: Deploy previous release (upgrade starting point)
+        id: previous
+        if: steps.images.outputs.prev_ref != ''
+        env:
+          PREV_REF: ${{ steps.images.outputs.prev_ref }}
+        run: |
+          if scripts/k8s-deploy.sh "$PREV_REF" && scripts/k8s-smoke.sh "$PREV_REF"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Previous release did not start; continuing without a rollback target"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy new release (rolling update, automatic rollback)
+        env:
+          NEW_REF: ${{ steps.images.outputs.new_ref }}
+          PREV_REF: ${{ steps.previous.outputs.ok == 'true' && steps.images.outputs.prev_ref || '' }}
+          SIMULATE_BAD: ${{ inputs.simulate_bad_release || false }}
+        run: |
+          args=("$NEW_REF")
+          if [ "$SIMULATE_BAD" = "true" ]; then
+            args+=(--broken-config)
+            echo "::warning::Simulating a bad release; automatic rollback expected"
+          fi
+          if scripts/k8s-deploy.sh "${args[@]}" && scripts/k8s-smoke.sh "$NEW_REF"; then
+            echo "Release is live: $NEW_REF"
+            exit 0
+          fi
+          echo "::error::Release failed: $NEW_REF"
+          if [ -z "$PREV_REF" ]; then
+            echo "::error::No previous release to roll back to"
+            exit 1
+          fi
+          current="$(kubectl get deployment shortgate -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          # Migration aşamasında kırıldıysa web Deployment'ı hiç değişmedi; undo
+          # yapmak bizi daha da eski bir revizyona götürürdü.
+          if [ "$current" != "$PREV_REF" ]; then
+            kubectl rollout undo deployment/shortgate
+          fi
+          kubectl rollout status deployment/shortgate --timeout=120s
+          scripts/k8s-smoke.sh "$PREV_REF"
+          echo "::error::Rolled back; previous release is serving: $PREV_REF"
+          exit 1
+      - name: Cluster diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get all -o wide || true
+          kubectl rollout history deployment/shortgate || true
+          kubectl describe deployment shortgate || true
+          kubectl get events --sort-by=.lastTimestamp | tail -n 40 || true
+          kubectl logs job/shortgate-migrate --tail=50 || true
+          kubectl logs -l app=shortgate --all-containers --prefix --tail=30 || true
 
   test:
     runs-on: ubuntu-latest
@@ -253,6 +403,7 @@ jobs:
         run: |
           DJANGO_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')" \
             python manage.py check --deploy --fail-level WARNING
+
 
   semgrep:
     runs-on: ubuntu-latest
