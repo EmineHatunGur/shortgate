@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shortgate
+  labels:
+    app: shortgate
+spec:
+  replicas: 2
+  # Yeni sürüm bu süre içinde hazır olmazsa rollout "başarısız" sayılır.
+  progressDeadlineSeconds: 90
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # eski pod'lar, yenileri hazır olmadan kapanmaz
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: shortgate
+  template:
+    metadata:
+      labels:
+        app: shortgate
+    spec:
+      securityContext:
+        runAsNonRoot: true       # sayısal USER 10001 sayesinde doğrulanabiliyor
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: shortgate
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: shortgate-app
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+              # kubelet varsayılan olarak Host başlığına pod IP'sini yazar;
+              # Django ALLOWED_HOSTS'ta olmadığı için 400 döner ve probe başarısız olur.
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp   # gunicorn çalışan dosyaları için yazılabilir tek yer
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shortgate
+spec:
+  selector:
+    app: shortgate
+  ports:
+    - port: 80
+      targetPort: 8000

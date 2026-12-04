@@ -1,0 +1,29 @@
+# Migration'lar uygulama pod'larından ayrı, deploy'un bir adımı olarak çalışır.
+# Böylece birden fazla pod aynı anda migrate etmeye çalışmaz.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: shortgate-migrate
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: shortgate
+          command: ["python", "manage.py", "migrate", "--noinput"]
+          envFrom:
+            - secretRef:
+                name: shortgate-app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
