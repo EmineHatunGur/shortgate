@@ -1,9 +1,13 @@
 # Migration'lar uygulama pod'larından ayrı, deploy'un bir adımı olarak çalışır.
 # Böylece birden fazla pod aynı anda migrate etmeye çalışmaz.
+# scripts/k8s-deploy.sh bu Job'ı web Deployment'ından ÖNCE çalıştırır
+# (sıra app.kubernetes.io/component etiketiyle kuruluyor).
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: shortgate-migrate
+  labels:
+    app.kubernetes.io/component: migration
 spec:
   backoffLimit: 6
   template:

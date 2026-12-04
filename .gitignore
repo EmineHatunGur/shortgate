@@ -32,3 +32,4 @@ main.py
 
 .venv-semgrep/
 zap/
+k8s/.render/
