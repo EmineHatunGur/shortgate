@@ -121,7 +121,7 @@ jobs:
           rm -rf zap && mkdir -p zap && chmod 777 zap
           cp .zap/rules.tsv zap/rules.tsv
           docker run --rm --network smoke -v "$PWD/zap:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy@sha256:<mevcut digest> \
+            ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap-baseline.py -t http://web:8000/health -c rules.tsv -r zap-report.html -J zap-report.json
           test -s zap/zap-report.html && test -s zap/zap-report.json
       - name: Upload ZAP report
