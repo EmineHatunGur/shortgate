@@ -7,3 +7,5 @@ pip-tools
 pip-audit
 
 pre-commit
+
+zizmor
