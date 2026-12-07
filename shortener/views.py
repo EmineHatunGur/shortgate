@@ -3,6 +3,7 @@ from django.db.models import F
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -34,6 +35,16 @@ def shorten(request):
         {"detail": "Could not generate a unique code."},
         status=status.HTTP_503_SERVICE_UNAVAILABLE,
     )
+
+
+@require_GET
+def search_view(request):
+    # DEMO: kasıtlı SQL injection. Main'e girmeyecek.
+    term = request.GET.get("q", "")
+    rows = Link.objects.raw(
+        f"SELECT * FROM {Link._meta.db_table} WHERE original_url LIKE '%{term}%'"  # noqa: S608
+    )
+    return JsonResponse({"codes": [row.code for row in rows]})
 
 
 @never_cache
